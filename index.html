@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Deezer Music Search Player</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Lucide Icons for aesthetic buttons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        /* Custom styles for the app */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d111c; /* Dark background */
+        }
+        /* Custom scrollbar styling */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #1f2937;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #374151;
+            border-radius: 10px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #4b5563;
+        }
+
+        /* Fixed player container at the bottom */
+        #audio-player-container {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            z-index: 1000;
+            transition: transform 0.3s ease-in-out;
+            transform: translateY(100%); /* Hidden by default */
+        }
+        #audio-player-container.show {
+            transform: translateY(0); /* Visible */
+        }
+
+        /* Style the audio element controls */
+        audio {
+            width: 100%;
+            filter: invert(1); /* Makes controls visible on dark background */
+        }
+    </style>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'deezer-pink': '#FF0080',
+                        'deezer-dark': '#0f172a',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+
+<body class="min-h-screen pb-24">
+    <header class="p-4 bg-deezer-dark shadow-lg sticky top-0 z-50">
+        <div class="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between">
+            <h1 class="text-3xl font-extrabold text-deezer-pink mb-4 sm:mb-0">
+                <span class="inline-block align-middle" data-lucide="music-4" style="width: 32px; height: 32px;"></span>
+                Deezer Preview Player
+            </h1>
+            <form id="search-form" class="w-full sm:w-1/2 flex shadow-xl">
+                <input type="text" id="search-input" placeholder="Search for a track, artist, or album..."
+                    class="flex-grow p-3 rounded-l-lg bg-gray-700 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-deezer-pink border border-transparent transition duration-200"
+                    required>
+                <button type="submit"
+                    class="bg-deezer-pink hover:bg-pink-700 text-white font-bold p-3 rounded-r-lg flex items-center justify-center transition duration-300 transform hover:scale-105">
+                    <span data-lucide="search" style="width: 20px; height: 20px;"></span>
+                </button>
+            </form>
+        </div>
+    </header>
+
+    <main class="max-w-4xl mx-auto p-4 mt-8">
+        <h2 class="text-2xl font-semibold text-gray-200 mb-6" id="results-title">
+            Top Tracks
+        </h2>
+
+        <!-- Results container -->
+        <div id="results-list" class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <!-- Search results will be injected here -->
+            <div id="initial-message" class="col-span-1 sm:col-span-2 text-center p-10 bg-gray-800 rounded-xl">
+                <span data-lucide="waveform" class="mx-auto text-deezer-pink h-12 w-12 mb-4"></span>
+                <p class="text-gray-400 text-lg">Enter a search query above to explore the Deezer catalog and start playing 30-second previews!</p>
+            </div>
+        </div>
+
+        <!-- Loading indicator (hidden by default) -->
+        <div id="loading-indicator" class="hidden col-span-1 sm:col-span-2 text-center p-10 mt-10">
+            <div class="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-deezer-pink mx-auto mb-4"></div>
+            <p class="text-gray-400">Searching the Deezer galaxy...</p>
+        </div>
+
+        <!-- Error message box -->
+        <div id="error-message" class="hidden col-span-1 sm:col-span-2 bg-red-900 border border-red-700 text-white p-4 rounded-lg mt-6">
+            <div class="font-bold mb-1">Error:</div>
+            <p id="error-text"></p>
+        </div>
+    </main>
+
+    <!-- Fixed Audio Player -->
+    <div id="audio-player-container" class="bg-gray-900 shadow-2xl border-t border-gray-700 p-2 show">
+        <div class="max-w-4xl mx-auto flex items-center space-x-4">
+            <div class="flex-shrink-0">
+                <img id="current-cover" src="https://placehold.co/60x60/1f2937/FFFFFF?text=No+Track" alt="Current Album Cover" class="w-12 h-12 rounded-lg object-cover">
+            </div>
+            <div class="flex-grow min-w-0">
+                <p id="current-title" class="text-sm font-semibold text-white truncate">Select a track to play...</p>
+                <p id="current-artist" class="text-xs text-gray-400 truncate">Deezer Preview (30s)</p>
+            </div>
+            <audio id="audio-preview" controls class="flex-shrink-0 h-10 w-full sm:w-1/2"></audio>
+        </div>
+    </div>
+
+    <script>
+        // Global variables and setup
+        const RESULTS_LIMIT = 25;
+        const SEARCH_BASE_URL = 'https://api.deezer.com/search';
+        let jsonpCallbackIndex = 0; // Unique index for JSONP callbacks
+
+        const searchForm = document.getElementById('search-form');
+        const searchInput = document.getElementById('search-input');
+        const resultsList = document.getElementById('results-list');
+        const audioPlayerContainer = document.getElementById('audio-player-container');
+        const audioPreview = document.getElementById('audio-preview');
+        const currentTitle = document.getElementById('current-title');
+        const currentArtist = document.getElementById('current-artist');
+        const currentCover = document.getElementById('current-cover');
+        const loadingIndicator = document.getElementById('loading-indicator');
+        const errorMessage = document.getElementById('error-message');
+        const errorText = document.getElementById('error-text');
+        const resultsTitle = document.getElementById('results-title');
+
+        // Initial setup for icons
+        document.querySelectorAll('[data-lucide]').forEach((el) => {
+            lucide.createIcons();
+        });
+
+        // --- Utility Functions ---
+
+        /**
+         * Clears all previous search results and error messages.
+         */
+        function clearResults() {
+            resultsList.innerHTML = '';
+            errorMessage.classList.add('hidden');
+            document.getElementById('initial-message')?.remove();
+        }
+
+        /**
+         * Displays an error message to the user.
+         * @param {string} message - The error message to display.
+         */
+        function displayError(message) {
+            errorText.textContent = message;
+            errorMessage.classList.remove('hidden');
+        }
+
+        /**
+         * Renders the individual track card.
+         * @param {object} track - The track data object from Deezer.
+         * @returns {HTMLElement} The created track card element.
+         */
+        function createTrackCard(track) {
+            const card = document.createElement('div');
+            card.className = 'bg-gray-800 p-4 rounded-xl shadow-lg flex items-center space-x-4 transition duration-300 hover:bg-gray-700 hover:shadow-xl';
+
+            // Album Cover
+            const coverUrl = track.album?.cover_medium || 'https://placehold.co/100x100/1f2937/FFFFFF?text=No+Cover';
+            const img = document.createElement('img');
+            img.src = coverUrl;
+            img.alt = `${track.title} album cover`;
+            img.className = 'w-16 h-16 rounded-lg object-cover flex-shrink-0';
+            img.onerror = () => img.src = 'https://placehold.co/100x100/1f2937/FFFFFF?text=No+Cover'; // Fallback
+            card.appendChild(img);
+
+            // Track Info
+            const infoDiv = document.createElement('div');
+            infoDiv.className = 'flex-grow min-w-0';
+            infoDiv.innerHTML = `
+                <p class="text-white font-bold truncate">${track.title_short || track.title}</p>
+                <p class="text-deezer-pink text-sm font-medium truncate">${track.artist.name}</p>
+                <p class="text-gray-400 text-xs truncate">${track.album.title}</p>
+            `;
+            card.appendChild(infoDiv);
+
+            // Play Button
+            const playButton = document.createElement('button');
+            playButton.innerHTML = `<span data-lucide="play" class="w-6 h-6"></span>`;
+            playButton.className = 'flex-shrink-0 bg-deezer-pink hover:bg-pink-700 text-white p-3 rounded-full shadow-md transition duration-200 transform hover:scale-110';
+            playButton.onclick = () => playPreview(track);
+            card.appendChild(playButton);
+
+            // Re-render lucide icons after DOM insertion
+            setTimeout(() => lucide.createIcons(), 0);
+
+            return card;
+        }
+
+        /**
+         * Handles playing the 30-second track preview.
+         * @param {object} track - The track data object.
+         */
+        function playPreview(track) {
+            if (!track.preview) {
+                displayError(`Preview URL is missing for track: ${track.title}`);
+                return;
+            }
+
+            // Update fixed player UI
+            currentTitle.textContent = track.title_short || track.title;
+            currentArtist.textContent = track.artist.name;
+            currentCover.src = track.album?.cover_medium || 'https://placehold.co/60x60/1f2937/FFFFFF?text=No+Track';
+            currentCover.onerror = () => currentCover.src = 'https://placehold.co/60x60/1f2937/FFFFFF?text=No+Track';
+
+            // Load and play audio
+            audioPreview.src = track.preview;
+            audioPreview.load();
+            audioPreview.play().catch(error => {
+                // Autoplay was prevented
+                console.error("Autoplay failed:", error);
+                // Inform user to click play button manually if autoplay fails
+                displayError("Autoplay blocked! Please use the controls above to start the preview.");
+            });
+
+            // Ensure the player is visible
+            audioPlayerContainer.classList.add('show');
+        }
+
+
+        // --- Deezer API Interaction (JSONP) ---
+
+        /**
+         * Global callback function for the Deezer JSONP response.
+         * It must be globally accessible (window. prefix is mandatory for JSONP).
+         * @param {object} data - The response object from Deezer.
+         */
+        window.handleDeezerResponse = function(data) {
+            loadingIndicator.classList.add('hidden');
+            clearResults();
+            resultsTitle.textContent = `Search Results for: "${searchInput.value}"`;
+
+            // Remove the script tag used for the JSONP request
+            const scriptId = `jsonp-script-${jsonpCallbackIndex - 1}`;
+            document.getElementById(scriptId)?.remove();
+
+            if (data.error) {
+                displayError(`Deezer API Error: ${data.error.message}`);
+                return;
+            }
+
+            if (!data.data || data.data.length === 0) {
+                resultsList.innerHTML = `
+                    <div class="col-span-1 sm:col-span-2 text-center p-10 bg-gray-800 rounded-xl">
+                        <span data-lucide="inbox" class="mx-auto text-yellow-500 h-12 w-12 mb-4"></span>
+                        <p class="text-gray-400 text-lg">No tracks found. Try a different search term!</p>
+                    </div>
+                `;
+                lucide.createIcons();
+                return;
+            }
+
+            data.data.forEach(track => {
+                resultsList.appendChild(createTrackCard(track));
+            });
+        }
+
+        /**
+         * Initiates the Deezer search using the JSONP technique.
+         * @param {string} query - The search term.
+         */
+        function searchMusic(query) {
+            clearResults();
+            loadingIndicator.classList.remove('hidden');
+
+            const callbackName = `handleDeezerResponse`; // Using a single global handler
+
+            // Construct the JSONP URL
+            const url = new URL(SEARCH_BASE_URL);
+            url.searchParams.append('q', query);
+            url.searchParams.append('limit', RESULTS_LIMIT);
+            url.searchParams.append('output', 'jsonp');
+            url.searchParams.append('callback', callbackName); // Specify the global function name
+
+            // Create and inject the script tag
+            const script = document.createElement('script');
+            script.src = url.toString();
+            script.id = `jsonp-script-${jsonpCallbackIndex++}`;
+            document.head.appendChild(script);
+
+            // Add basic error handling for script loading (though JSONP errors are tricky to catch)
+            script.onerror = () => {
+                loadingIndicator.classList.add('hidden');
+                displayError('Network error or failed to load external script. Check your connection.');
+                document.getElementById(script.id)?.remove();
+            };
+        }
+
+
+        // --- Event Listener ---
+
+        searchForm.addEventListener('submit', (event) => {
+            event.preventDefault();
+            const query = searchInput.value.trim();
+            if (query) {
+                searchMusic(query);
+            } else {
+                displayError('Please enter a song, artist, or album name to search.');
+            }
+        });
+
+        // Initialize by searching for a popular track on load
+        window.onload = () => {
+             // Delay the initial search slightly to ensure all DOM elements and lucide are ready
+             setTimeout(() => {
+                searchMusic('global hits');
+                resultsTitle.textContent = "Today's Top Global Hits";
+             }, 100);
+        };
+
+        // Initialize player visibility (optional: you can remove the 'show' class from the HTML and only add it on play)
+        // audioPlayerContainer.classList.remove('show');
+
+    </script>
+</body>
+</html>
